@@ -145,8 +145,6 @@
     </div>
 
 
-    <script src="index.js"></script>
-
     <script>
         (function () {
             'use strict';
@@ -164,6 +162,11 @@
                     parts: 1,
                     size: 19793932,
                     type: 'application/wasm'
+                },
+                'index.audio.worklet.js': {
+                    parts: 1,
+                    size: 7153,
+                    type: 'application/javascript'
                 }
             };
 
@@ -306,6 +309,17 @@
 
             window.XMLHttpRequest = PatchedXHR;
 
+            if (window.AudioWorklet && window.AudioWorklet.prototype.addModule) {
+                const nativeAddModule = window.AudioWorklet.prototype.addModule;
+                window.AudioWorklet.prototype.addModule = function (moduleURL, options) {
+                    const name = fileName(moduleURL);
+                    if (assetUrls.has(name)) {
+                        return nativeAddModule.call(this, assetUrls.get(name), options);
+                    }
+                    return nativeAddModule.call(this, moduleURL, options);
+                };
+            }
+
             function prefetchAsset(name) {
                 const def = ASSET_DEFS[name];
                 const requests = [];
@@ -322,6 +336,18 @@
                 });
             }
 
+            function loadEngineScript() {
+                return new Promise(function (resolve, reject) {
+                    const script = document.createElement('script');
+                    script.src = ASSET_BASE + 'index.js';
+                    script.onload = resolve;
+                    script.onerror = function () {
+                        reject(new Error('Failed to load game engine from CDN.'));
+                    };
+                    document.body.appendChild(script);
+                });
+            }
+
             function showFailure(error) {
                 status.classList.remove('is-hidden');
 
@@ -333,17 +359,6 @@
                 statusNotice.style.display = 'block';
             }
 
-
-            if (typeof Engine === 'undefined') {
-                showFailure(new Error('Game engine failed to load.'));
-                return;
-            }
-
-            if (!Engine.isWebGLAvailable()) {
-                showFailure(new Error('WebGL is not available in this browser.'));
-                return;
-            }
-
             setProgress(0);
             statusText.textContent = 'Loading assets...';
 
@@ -351,6 +366,17 @@
                 Object.keys(ASSET_DEFS).map(prefetchAsset)
             ).then(function () {
                 setProgress(100);
+                statusText.textContent = 'Loading engine...';
+                return loadEngineScript();
+            }).then(function () {
+                if (typeof Engine === 'undefined') {
+                    throw new Error('Game engine failed to load.');
+                }
+
+                if (!Engine.isWebGLAvailable()) {
+                    throw new Error('WebGL is not available in this browser.');
+                }
+
                 statusText.textContent = 'Starting game...';
 
                 const fileSizes = {};
